@@ -737,10 +737,7 @@ pub fn gather_packages_and_validate(
     gather_packages(metadata, &mut packages)?;
 
     // Filter packages based on --package argument
-    let filtered_packages: Vec<&PackageMetadata> = args.package.as_ref().map_or_else(
-        || packages.iter().collect(),
-        |package_id| packages.iter().filter(|p| p.name == *package_id).collect(),
-    );
+    let filtered_packages = filter_packages(&packages, args.package.as_deref());
 
     // Validate package selection
     if filtered_packages.is_empty() {
@@ -766,7 +763,17 @@ pub fn gather_packages_and_validate(
         )));
     }
 
-    Ok(packages)
+    Ok(filtered_packages.into_iter().cloned().collect())
+}
+
+fn filter_packages<'a>(
+    packages: &'a [PackageMetadata],
+    package_name: Option<&str>,
+) -> Vec<&'a PackageMetadata> {
+    package_name.map_or_else(
+        || packages.iter().collect(),
+        |package_id| packages.iter().filter(|p| p.name == package_id).collect(),
+    )
 }
 
 /// Collect source files from packages
@@ -805,6 +812,7 @@ pub fn collect_source_files(
 mod tests {
     use super::*;
     use camino::Utf8PathBuf;
+    use serde_json::json;
     use std::path::PathBuf;
     use tempfile::TempDir;
 
@@ -837,6 +845,67 @@ mod tests {
         let first_guess = Utf8PathBuf::from("/root/project/src/lib.cairo");
         let result = biggest_common_prefix(&paths, first_guess);
         assert_eq!(result, Utf8PathBuf::from("/root/project/src/lib.cairo"));
+    }
+
+    #[test]
+    fn test_filter_packages_returns_only_selected_workspace_package() {
+        let metadata: Metadata = serde_json::from_value(json!({
+            "version": 1,
+            "app_exe": null,
+            "app_version_info": {
+                "version": "2.11.0",
+                "commit_info": null,
+                "cairo": {
+                    "version": "2.11.0",
+                    "commit_info": null
+                }
+            },
+            "target_dir": null,
+            "runtime_manifest": "/workspace/Scarb.toml",
+            "workspace": {
+                "manifest_path": "/workspace/Scarb.toml",
+                "root": "/workspace",
+                "members": [
+                    "token 0.1.0 (path+file:///workspace/token)",
+                    "nft 0.1.0 (path+file:///workspace/nft)"
+                ]
+            },
+            "packages": [
+                {
+                    "id": "token 0.1.0 (path+file:///workspace/token)",
+                    "name": "token",
+                    "version": "0.1.0",
+                    "edition": "2024",
+                    "source": "path+file:///workspace/token",
+                    "manifest_path": "/workspace/token/Scarb.toml",
+                    "root": "/workspace/token",
+                    "dependencies": [],
+                    "targets": [],
+                    "experimental_features": []
+                },
+                {
+                    "id": "nft 0.1.0 (path+file:///workspace/nft)",
+                    "name": "nft",
+                    "version": "0.1.0",
+                    "edition": "2024",
+                    "source": "path+file:///workspace/nft",
+                    "manifest_path": "/workspace/nft/Scarb.toml",
+                    "root": "/workspace/nft",
+                    "dependencies": [],
+                    "targets": [],
+                    "experimental_features": []
+                }
+            ],
+            "compilation_units": [],
+            "current_profile": "dev",
+            "profiles": ["dev"]
+        }))
+        .unwrap();
+
+        let filtered = filter_packages(&metadata.packages, Some("token"));
+
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].name, "token");
     }
 
     #[test]
